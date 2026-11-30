@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from './api';
 import { Avatar, Dialog } from './components';
+import { AvatarSettings } from './AvatarSettings';
 import { defaultSettings, type UserSettings } from '../shared/settings';
 import type { User } from './types';
 
@@ -123,6 +124,7 @@ function ProfileForm({ user, onSaved }: { user: User; onSaved: (value: User) => 
   return (
     <form onSubmit={save} className="settings-form">
       <div className="profile-large"><Avatar user={user} /><div><h3>{user.displayName}</h3><p>{user.email}</p></div></div>
+      <AvatarSettings user={user} onSaved={onSaved}/>
       <div className="field"><label htmlFor="display-name">Отображаемое имя</label><input id="display-name" required maxLength={60} value={name} onChange={event => { setName(event.target.value); setSaved(false); }} /></div>
       <div className="field"><label htmlFor="profile-bio">О себе</label><textarea id="profile-bio" maxLength={160} rows={3} value={bio} onChange={event => { setBio(event.target.value); setSaved(false); }} placeholder="Короткий статус для собеседников" /></div>
       <small className="muted">{bio.length} / 160</small>

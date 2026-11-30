@@ -11,11 +11,14 @@ model User {
   passwordHash String
   displayName String
   bio String @default("")
+  avatarKey String?
+  avatarUrl String?
   createdAt DateTime @default(now())
   members ConversationMember[]
   messages Message[]
   sessions Session[]
   settings UserSettings?
+  attachments Attachment[]
 }
 model UserSettings {
   userId String @id
@@ -41,6 +44,7 @@ model Conversation {
   updatedAt DateTime @default(now())
   members ConversationMember[]
   messages Message[]
+  attachments Attachment[]
   @@index([updatedAt])
 }
 model ConversationMember {
@@ -59,8 +63,28 @@ model Message {
   body String
   createdAt DateTime @default(now())
   clientMessageId String
+  editedAt DateTime?
+  deletedAt DateTime?
+  attachmentId String? @unique
+  attachment Attachment? @relation(fields: [attachmentId], references: [id], onDelete: SetNull)
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender User @relation(fields: [senderId], references: [id])
   @@unique([senderId, clientMessageId])
   @@index([conversationId, id])
+}
+model Attachment {
+  id String @id @default(cuid())
+  ownerId String
+  conversationId String
+  originalName String
+  storageKey String @unique
+  mimeType String
+  kind String
+  size Int
+  createdAt DateTime @default(now())
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message Message?
+  @@index([ownerId, createdAt])
+  @@index([conversationId])
 }

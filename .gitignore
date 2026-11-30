@@ -20,3 +20,5 @@ reference/
 test-results/
 playwright-report/
 artifacts/
+uploads/
+~$*.docx

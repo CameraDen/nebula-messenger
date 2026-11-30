@@ -3,6 +3,8 @@ import { io as client, type Socket } from 'socket.io-client';
 import { createApp } from '../server/app';
 import { db } from '../server/db';
 import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import { readFile } from 'node:fs/promises';
 const origin='http://127.0.0.1:5173';
 const app=createApp(origin);let base='';const sockets:Socket[]=[];const ids:string[]=[];
 async function request(path:string,body?:unknown,cookie?:string,source=origin){
@@ -13,9 +15,90 @@ async function register(name:string){const result=await request('/auth/register'
 async function socket(cookie:string){const s=client(base,{extraHeaders:{Cookie:cookie,Origin:origin},transports:['websocket'],forceNew:true});sockets.push(s);await new Promise<void>((resolve,reject)=>{s.once('connect',()=>resolve());s.once('connect_error',reject);});return s;}
 function ack(s:Socket,event:string,data:unknown):Promise<any>{return new Promise((resolve,reject)=>s.timeout(3000).emit(event,data,(error:Error|null,result:unknown)=>error?reject(error):resolve(result)));}
 function once(s:Socket,event:string):Promise<any>{return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(`Timeout ${event}`)),4000);s.once(event,data=>{clearTimeout(timer);resolve(data);});});}
+async function upload(path:string,bytes:Buffer,name:string,cookie?:string,source=origin){
+  const response=await fetch(base+'/api'+path,{method:'POST',headers:{Origin:source,'Content-Type':'application/octet-stream','X-File-Name':encodeURIComponent(name),...(cookie?{Cookie:cookie}:{})},body:new Uint8Array(bytes)});
+  return {status:response.status,data:await response.json()};
+}
 beforeAll(async()=>{await new Promise<void>(resolve=>app.http.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${(app.http.address() as {port:number}).port}`;});
 afterAll(async()=>{for(const s of sockets)s.disconnect();await new Promise<void>(resolve=>app.io.close(()=>resolve()));await db.conversation.deleteMany({where:{members:{some:{userId:{in:ids}}}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();});
 describe('real multi-user messenger',()=>{
+  it('delivers private files and GIFs, rejects stolen attachments and persists metadata',async()=>{
+    const a=await register('Files A'),b=await register('Files B'),c=await register('Files C');
+    const chat=(await request('/conversations',{userId:b.data.id},a.cookie)).data;
+    const bytes=Buffer.from('Документ для собеседника');
+    const path=`/conversations/${chat.id}/attachments`;
+    expect((await upload(path,bytes,'plan.txt')).status).toBe(401);
+    expect((await upload(path,bytes,'plan.txt',c.cookie)).status).toBe(403);
+    expect((await upload(path,bytes,'plan.txt',a.cookie,'https://evil.example')).status).toBe(403);
+    const file=await upload(path,bytes,'план.txt',a.cookie);
+    expect(file.status).toBe(201);expect(file.data.storageKey).toBeUndefined();
+    const headers={Cookie:b.cookie};
+    expect((await fetch(base+`/api/attachments/${file.data.id}`,{headers})).status).toBe(404);
+    const sa=await socket(a.cookie),sb=await socket(b.cookie);
+    expect((await ack(sb,'message:send',{conversationId:chat.id,body:'theft',attachmentId:file.data.id,clientMessageId:randomUUID()})).ok).toBe(false);
+    const received=once(sb,'message:new'),payload={conversationId:chat.id,body:'',attachmentId:file.data.id,clientMessageId:randomUUID()};
+    const sent=await ack(sa,'message:send',payload);
+    expect(sent.ok).toBe(true);expect((await received).attachment.originalName).toBe('план.txt');
+    expect((await ack(sa,'message:send',payload)).data.id).toBe(sent.data.id);
+    expect((await request(`/attachments/${file.data.id}/discard`,{},a.cookie)).status).toBe(409);
+    const download=await fetch(base+`/api/attachments/${file.data.id}`,{headers});
+    expect(download.status).toBe(200);expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes);
+    expect(download.headers.get('content-disposition')).toContain('attachment');
+    expect((await fetch(base+`/api/attachments/${file.data.id}`,{headers:{Cookie:c.cookie}})).status).toBe(403);
+    expect((await fetch(base+`/api/attachments/${file.data.id}`)).status).toBe(401);
+    const gif=await upload(path+'?kind=gif',await readFile('public/gifs/hello.gif'),'hello.gif',a.cookie);
+    expect(gif.data.kind).toBe('gif');expect(gif.data.mimeType).toBe('image/gif');
+    expect((await ack(sa,'message:send',{conversationId:chat.id,body:'GIF',attachmentId:gif.data.id,clientMessageId:randomUUID()})).ok).toBe(true);
+    expect((await fetch(base+`/api/attachments/${gif.data.id}?preview=1`,{headers})).headers.get('content-type')).toContain('image/gif');
+    const history=(await request(`/conversations/${chat.id}/messages`,undefined,b.cookie)).data;
+    expect(history.messages.map((m:any)=>m.attachment?.id)).toEqual([file.data.id,gif.data.id]);
+    expect((await upload(path+'?kind=gif',Buffer.from('<svg onload="alert(1)"/>'),'fake.gif',a.cookie)).status).toBe(400);
+    const html=await upload(path,Buffer.from('<script>alert(1)</script>'),'report.html',a.cookie);
+    expect(html.data.kind).toBe('file');
+    await request(`/attachments/${html.data.id}/discard`,{},a.cookie);
+    expect((await fetch(base+`/api/attachments/${html.data.id}`,{headers:{Cookie:a.cookie}})).status).toBe(404);
+    expect((await upload(path,Buffer.alloc(0),'empty.txt',a.cookie)).status).toBe(400);
+    expect((await upload(path,Buffer.alloc(20*1024*1024+1),'large.dat',a.cookie)).status).toBe(413);
+    const other=(await request('/conversations',{userId:c.data.id},a.cookie)).data;
+    expect((await ack(sa,'message:send',{conversationId:other.id,body:'wrong chat',attachmentId:file.data.id,clientMessageId:randomUUID()})).ok).toBe(false);
+  },20000);
+  it('validates, normalizes and synchronizes avatars without disclosing storage keys',async()=>{
+    const a=await register('Avatar A'),b=await register('Avatar B');
+    await request('/conversations',{userId:b.data.id},a.cookie);
+    const sb=await socket(b.cookie),updated=once(sb,'profile:update');
+    const png=await sharp({create:{width:20,height:30,channels:3,background:'#7c5cff'}}).png().toBuffer();
+    const result=await upload('/profile/avatar',png,'avatar.png',a.cookie);
+    expect(result.status).toBe(200);expect(result.data.avatarKey).toBeUndefined();
+    expect((await updated).avatarUrl).toBe(result.data.avatarUrl);
+    const image=await fetch(base+result.data.avatarUrl,{headers:{Cookie:b.cookie}});
+    const meta=await sharp(Buffer.from(await image.arrayBuffer())).metadata();
+    expect(meta.format).toBe('webp');expect(meta.width).toBe(256);expect(meta.height).toBe(256);
+    expect((await fetch(base+result.data.avatarUrl)).status).toBe(401);
+    expect((await upload('/profile/avatar',Buffer.from('<svg/>'),'bad.svg',a.cookie)).status).toBe(400);
+    expect((await upload('/profile/avatar',Buffer.alloc(5*1024*1024+1),'big.png',a.cookie)).status).toBe(413);
+    expect((await request('/profile/avatar/remove',{},a.cookie)).data.avatarUrl).toBeNull();
+    expect((await fetch(base+result.data.avatarUrl,{headers:{Cookie:a.cookie}})).status).toBe(404);
+    expect((await request('/auth/me',undefined,b.cookie)).data.avatarUrl).toBeNull();
+  });
+  it('allows only authors to edit and delete, emits tombstones and removes private files',async()=>{
+    const a=await register('Editor A'),b=await register('Editor B');
+    const chat=(await request('/conversations',{userId:b.data.id},a.cookie)).data;
+    const sa=await socket(a.cookie),sb=await socket(b.cookie);
+    const file=await upload(`/conversations/${chat.id}/attachments`,Buffer.from('private'),'secret.txt',a.cookie);
+    const sent=await ack(sa,'message:send',{conversationId:chat.id,body:'Старый текст',attachmentId:file.data.id,clientMessageId:randomUUID()});
+    const id=sent.data.id;
+    expect((await request(`/messages/${id}/edit`,{body:'Взлом'},b.cookie)).status).toBe(403);
+    expect((await request(`/messages/${id}/delete`,{},b.cookie)).status).toBe(403);
+    const edited=once(sb,'message:update');
+    expect((await request(`/messages/${id}/edit`,{body:'Новый текст'},a.cookie)).data.editedAt).toBeTruthy();
+    expect((await edited).body).toBe('Новый текст');
+    const deleted=once(sb,'message:update');await request(`/messages/${id}/delete`,{},a.cookie);
+    expect((await deleted).attachment).toBeNull();
+    expect((await request(`/messages/${id}/edit`,{body:'Вернуть'},a.cookie)).status).toBe(409);
+    const history=(await request(`/conversations/${chat.id}/messages?after=0`,undefined,b.cookie)).data;
+    expect(history.messages[0].deletedAt).toBeTruthy();expect(history.messages[0].body).toBe('');expect(history.messages[0].attachment).toBeNull();
+    expect((await fetch(base+`/api/attachments/${file.data.id}`,{headers:{Cookie:a.cookie}})).status).toBe(404);
+  });
   it('limits login attempts without throttling session checks',async()=>{
     const isolated=createApp(origin);
     await new Promise<void>(resolve=>isolated.http.listen(0,'127.0.0.1',resolve));

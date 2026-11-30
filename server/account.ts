@@ -58,6 +58,15 @@ export function createAccountRouter(io: Server) {
       data: changes,
       select: publicUser,
     });
+    await broadcastProfile(io,profile);
+    response.json(profile);
+  });
+
+  return router;
+}
+
+export async function broadcastProfile(io:Server,profile:{id:string}) {
+    const userId=profile.id;
     const peers = await db.conversationMember.findMany({
       where: { conversation: { members: { some: { userId } } } },
       select: { userId: true },
@@ -66,8 +75,4 @@ export function createAccountRouter(io: Server) {
     const rooms = [...new Set([userId, ...peers.map(peer => peer.userId)])]
       .map(id => `user:${id}`);
     io.to(rooms).emit('profile:update', profile);
-    response.json(profile);
-  });
-
-  return router;
 }

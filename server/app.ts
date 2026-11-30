@@ -10,6 +10,9 @@ import { db, publicUser } from './db';
 import { session, newSession, cookieHeader } from './auth';
 import { HttpError, idSchema, membership, saveMessage } from './service';
 import { createAccountRouter } from './account';
+import { createMediaRouter } from './media';
+import { createMessageRouter } from './messages';
+import { messageInclude, serializeMessage } from './message-data';
 
 export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:5173') {
   const app = express();
@@ -39,7 +42,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
       if(!user || !await bcrypt.compare(data.password,user.passwordHash)) throw new HttpError(401,'Неверный email или пароль');
     }
     res.setHeader('Set-Cookie',await newSession(user.id));
-    res.status(kind==='register'?201:200).json({id:user.id,email:user.email,displayName:user.displayName,bio:user.bio});
+    res.status(kind==='register'?201:200).json({id:user.id,email:user.email,displayName:user.displayName,bio:user.bio,avatarUrl:user.avatarUrl});
   });
   app.use('/api',async(req,res,next)=> {
     const current=await session(req.headers.cookie);
@@ -48,6 +51,8 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
   });
   app.get('/api/auth/me',(_req,res)=>res.json(res.locals.session.user));
   app.use('/api',createAccountRouter(io));
+  app.use('/api',createMediaRouter(io));
+  app.use('/api',createMessageRouter(io));
   app.post('/api/auth/logout',async(_req,res)=> {
     const current=res.locals.session;
     await db.session.deleteMany({where:{tokenHash:current.tokenHash}});
@@ -58,8 +63,11 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
     const search=z.string().trim().max(100).parse(req.query.search||'');
     res.json(search ? await db.user.findMany({where:{id:{not:res.locals.session.userId},OR:[{displayName:{contains:search}},{email:{contains:search}}]},select:publicUser,take:30}) : []);
   });
-  const include={members:{include:{user:{select:publicUser}}},messages:{orderBy:{id:'desc' as const},take:1}};
-  app.get('/api/conversations',async(_req,res)=>res.json(await db.conversation.findMany({where:{members:{some:{userId:res.locals.session.userId}}},include,orderBy:[{updatedAt:'desc'},{id:'desc'}]})));
+  const include={members:{include:{user:{select:publicUser}}},messages:{orderBy:{id:'desc' as const},take:1,include:messageInclude}};
+  app.get('/api/conversations',async(_req,res)=>{
+    const chats=await db.conversation.findMany({where:{members:{some:{userId:res.locals.session.userId}}},include,orderBy:[{updatedAt:'desc'},{id:'desc'}]});
+    res.json(chats.map(chat=>({...chat,messages:chat.messages.map(serializeMessage)})));
+  });
   app.post('/api/conversations',async(req,res)=> {
     const {userId}=z.object({userId:idSchema}).parse(req.body);
     const me=res.locals.session.userId;
@@ -75,13 +83,13 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
     const limit=z.coerce.number().int().min(1).max(100).parse(req.query.limit||50);
     if(req.query.after!==undefined){
       const after=z.coerce.number().int().min(0).parse(req.query.after);
-      const items=await db.message.findMany({where:{conversationId:id,id:{gt:after}},orderBy:{id:'asc'},take:limit+1});
-      const messages=items.slice(0,limit);
+      const items=await db.message.findMany({where:{conversationId:id,id:{gt:after}},orderBy:{id:'asc'},take:limit+1,include:messageInclude});
+      const messages=items.slice(0,limit).map(serializeMessage);
       res.json({messages,nextAfter:items.length>limit?messages[messages.length-1].id:null});return;
     }
     const cursor=req.query.cursor ? z.coerce.number().int().positive().parse(req.query.cursor):undefined;
-    const items=await db.message.findMany({where:{conversationId:id,...(cursor?{id:{lt:cursor}}:{})},orderBy:{id:'desc'},take:limit+1});
-    const more=items.length>limit;const messages=items.slice(0,limit).reverse();
+    const items=await db.message.findMany({where:{conversationId:id,...(cursor?{id:{lt:cursor}}:{})},orderBy:{id:'desc'},take:limit+1,include:messageInclude});
+    const more=items.length>limit;const messages=items.slice(0,limit).reverse().map(serializeMessage);
     res.json({messages,nextCursor:more?messages[0].id:null});
   });
   const counts=new Map<string,number>();
@@ -142,9 +150,9 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
   app.use(express.static('dist'));
   app.get('/{*path}',(_req,res)=>res.sendFile('index.html',{root:'dist'}));
   app.use((error:any,_req:express.Request,res:express.Response,_next:express.NextFunction)=> {
-    const status=error instanceof ZodError?400:error instanceof HttpError?error.status:error.status===400?400:500;
+    const status=error instanceof ZodError?400:error instanceof HttpError?error.status:[400,413].includes(error.status)?error.status:500;
     if(status===500)console.error('Request failed:',error.code || error.name);
-    res.status(status).json({error:error instanceof ZodError?'Проверьте введённые данные':error instanceof HttpError?error.message:status===400?'Некорректный JSON':'Ошибка сервера'});
+    res.status(status).json({error:error instanceof ZodError?'Проверьте введённые данные':error instanceof HttpError?error.message:status===413?'Файл слишком большой':status===400?'Некорректный запрос':'Ошибка сервера'});
   });
   return {app,http,io};
 }
