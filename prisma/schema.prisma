@@ -10,10 +10,21 @@ model User {
   email String @unique
   passwordHash String
   displayName String
+  bio String @default("")
   createdAt DateTime @default(now())
   members ConversationMember[]
   messages Message[]
   sessions Session[]
+  settings UserSettings?
+}
+model UserSettings {
+  userId String @id
+  theme String @default("dark")
+  compact Boolean @default(false)
+  enterToSend Boolean @default(true)
+  showPresence Boolean @default(true)
+  fontSize String @default("medium")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 model Session {
   tokenHash String @id

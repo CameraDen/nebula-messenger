@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+const artifactDir=`artifacts/${process.env.E2E_BROWSER_LABEL || 'default'}`;
 async function register(page:Page,name:string,email:string){await page.goto('/');await page.getByRole('button',{name:'Создать аккаунт',exact:true}).click();await page.getByLabel('Имя',{exact:true}).fill(name);await page.getByLabel('Email',{exact:true}).fill(email);await page.getByLabel('Пароль · от 10 символов').fill('browser-password-123');await page.getByRole('button',{name:'Зарегистрироваться',exact:true}).click();await expect(page.getByRole('heading',{name:'Диалоги',exact:true})).toBeVisible();}
 test('two browsers exchange, reload, reconnect and use mobile navigation',async({browser})=>{
   const alice=await browser.newContext({viewport:{width:1440,height:900}}),bob=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -13,7 +14,25 @@ test('two browsers exchange, reload, reconnect and use mobile navigation',async(
   await bob.setOffline(true);await a.getByLabel('Сообщение',{exact:true}).fill('Пока вы были офлайн');await a.getByRole('button',{name:'Отправить',exact:true}).click();await bob.setOffline(false);await expect(b.getByRole('log').getByText('Пока вы были офлайн',{exact:true})).toBeVisible({timeout:20000});
   await a.getByLabel('Сообщение',{exact:true}).fill('<img src=x onerror=alert(1)>');await a.getByRole('button',{name:'Отправить',exact:true}).click();await expect(b.getByRole('log').getByText('<img src=x onerror=alert(1)>',{exact:true})).toBeVisible();expect(await b.getByRole('log').locator('img').count()).toBe(0);
   expect(await b.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
-  await a.screenshot({path:'artifacts/desktop.png',fullPage:true});await b.screenshot({path:'artifacts/mobile.png',fullPage:true});
+  await b.getByRole('button',{name:'Открыть настройки',exact:true}).click();
+  await b.getByLabel('Отправлять по Enter').uncheck();
+  await b.getByRole('button',{name:'Сохранить настройки',exact:true}).click();
+  await expect(b.getByText('Настройки сохранены',{exact:true})).toBeVisible();
+  await b.getByRole('button',{name:'Закрыть',exact:true}).click();
+  await b.getByLabel('Сообщение',{exact:true}).fill('Новая строка');
+  await b.getByLabel('Сообщение',{exact:true}).press('Enter');
+  await expect(b.getByLabel('Сообщение',{exact:true})).toHaveValue('Новая строка\n');
+  await b.getByLabel('Сообщение',{exact:true}).press('Control+Enter');
+  await expect(a.getByRole('log').getByText('Новая строка',{exact:true})).toBeVisible();
+  await a.getByRole('button',{name:'Открыть настройки',exact:true}).click();
+  await a.getByRole('tab',{name:'Мой профиль',exact:true}).click();
+  await a.getByLabel('Отображаемое имя').fill('Алиса обновлена');
+  await a.getByLabel('О себе',{exact:true}).fill('Создаю Nebula');
+  await a.getByRole('button',{name:'Сохранить профиль',exact:true}).click();
+  await expect(a.getByText('Профиль сохранён',{exact:true})).toBeVisible();
+  await expect(b.locator('.chat-head h3')).toHaveText('Алиса обновлена');
+  await a.getByRole('button',{name:'Закрыть',exact:true}).click();
+  await a.screenshot({path:`${artifactDir}/desktop.png`,fullPage:true});await b.screenshot({path:`${artifactDir}/mobile.png`,fullPage:true});
   await b.getByRole('button',{name:'Назад к диалогам',exact:true}).click();await expect(b.getByRole('heading',{name:'Диалоги',exact:true})).toBeVisible();
   expect(errors).toEqual([]);await alice.close();await bob.close();
 });

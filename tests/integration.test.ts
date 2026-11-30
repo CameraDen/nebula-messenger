@@ -16,6 +16,50 @@ function once(s:Socket,event:string):Promise<any>{return new Promise((resolve,re
 beforeAll(async()=>{await new Promise<void>(resolve=>app.http.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${(app.http.address() as {port:number}).port}`;});
 afterAll(async()=>{for(const s of sockets)s.disconnect();await new Promise<void>(resolve=>app.io.close(()=>resolve()));await db.conversation.deleteMany({where:{members:{some:{userId:{in:ids}}}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();});
 describe('real multi-user messenger',()=>{
+  it('limits login attempts without throttling session checks',async()=>{
+    const isolated=createApp(origin);
+    await new Promise<void>(resolve=>isolated.http.listen(0,'127.0.0.1',resolve));
+    const url=`http://127.0.0.1:${(isolated.http.address() as {port:number}).port}/api/auth`;
+    try{
+      for(let i=0;i<35;i++) expect((await fetch(url+'/me')).status).toBe(401);
+      for(let i=0;i<30;i++) expect((await fetch(url+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'})).status).toBe(400);
+      expect((await fetch(url+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'})).status).toBe(429);
+      expect((await fetch(url+'/me')).status).toBe(401);
+    }finally{await new Promise<void>(resolve=>isolated.io.close(()=>resolve()));}
+  });
+  it('persists account preferences, isolates ownership and synchronizes profiles',async()=>{
+    const a=await register('Settings A'),b=await register('Settings B');
+    expect((await request('/settings')).status).toBe(401);
+    expect((await request('/profile',{displayName:'Bad',bio:''})).status).toBe(401);
+    const defaults=(await request('/settings',undefined,a.cookie)).data;
+    expect(defaults).toEqual({theme:'dark',compact:false,enterToSend:true,showPresence:true,fontSize:'medium'});
+    await request('/conversations',{userId:b.data.id},a.cookie);
+    const sa=await socket(a.cookie),sa2=await socket(a.cookie),sb=await socket(b.cookie);
+    const sync=once(sa2,'settings:update');
+    const values={theme:'light',compact:true,enterToSend:false,showPresence:false,fontSize:'large'};
+    expect((await request('/settings',values,a.cookie)).data).toEqual(values);
+    expect(await sync).toEqual(values);
+    expect((await request('/settings',undefined,b.cookie)).data).toEqual(defaults);
+    for(const bad of [{theme:'unknown'},{compact:'true'},{},{userId:b.data.id,theme:'ocean'},{fontSize:'huge'}]){
+      expect((await request('/settings',bad,a.cookie)).status).toBe(400);
+    }
+    expect((await request('/settings',{theme:'ocean'},a.cookie,'https://evil.example')).status).toBe(403);
+    expect((await request('/settings',{theme:'ocean'},a.cookie)).data).toEqual({...values,theme:'ocean'});
+    expect((await db.userSettings.findUniqueOrThrow({where:{userId:a.data.id}})).compact).toBe(true);
+    const ownUpdate=once(sa,'profile:update'),peerUpdate=once(sb,'profile:update');
+    const updated=await request('/profile',{displayName:'  Новое имя  ',bio:'Пишу проект'},a.cookie);
+    expect(updated.status).toBe(200);expect(updated.data.displayName).toBe('Новое имя');
+    expect(updated.data.passwordHash).toBeUndefined();
+    expect((await ownUpdate).bio).toBe('Пишу проект');expect((await peerUpdate).displayName).toBe('Новое имя');
+    expect((await request('/auth/me',undefined,a.cookie)).data.bio).toBe('Пишу проект');
+    for(const bad of [{displayName:' ',bio:''},{displayName:'A',bio:'x'.repeat(161)},{displayName:'A',bio:'',email:'other@example.com'}]){
+      expect((await request('/profile',bad,a.cookie)).status).toBe(400);
+    }
+    await request('/auth/logout',{},a.cookie);
+    const login=await request('/auth/login',{email:a.data.email,password:'safe-password-123'});
+    expect((await request('/settings',undefined,login.cookie)).data.theme).toBe('ocean');
+    expect((await request('/auth/me',undefined,b.cookie)).data.displayName).toBe('Settings B');
+  });
   it('serves HTTP without forcing LAN assets to HTTPS',async()=>{
     const response=await fetch(base+'/');
     const policy=response.headers.get('content-security-policy')||'';

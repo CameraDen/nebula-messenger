@@ -9,6 +9,7 @@ import { z, ZodError } from 'zod';
 import { db, publicUser } from './db';
 import { session, newSession, cookieHeader } from './auth';
 import { HttpError, idSchema, membership, saveMessage } from './service';
+import { createAccountRouter } from './account';
 
 export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:5173') {
   const app = express();
@@ -24,9 +25,9 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
     next();
   });
   app.get('/api/health',(_req,res)=>res.json({ok:true}));
-  app.use('/api/auth',rateLimit({windowMs:60000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Слишком много запросов. Попробуйте через минуту.'}}));
+  const authLimiter=rateLimit({windowMs:60000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Слишком много запросов. Попробуйте через минуту.'}});
   const credentials = z.object({email:z.string().trim().email().max(254).transform(s=>s.toLowerCase()),password:z.string().min(10).max(72).refine(value=>Buffer.byteLength(value,'utf8')<=72)});
-  for(const kind of ['register','login'] as const) app.post(`/api/auth/${kind}`,async(req,res)=> {
+  for(const kind of ['register','login'] as const) app.post(`/api/auth/${kind}`,authLimiter,async(req,res)=> {
     const data = credentials.parse(req.body);
     let user;
     if(kind==='register') {
@@ -38,7 +39,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
       if(!user || !await bcrypt.compare(data.password,user.passwordHash)) throw new HttpError(401,'Неверный email или пароль');
     }
     res.setHeader('Set-Cookie',await newSession(user.id));
-    res.status(kind==='register'?201:200).json({id:user.id,email:user.email,displayName:user.displayName});
+    res.status(kind==='register'?201:200).json({id:user.id,email:user.email,displayName:user.displayName,bio:user.bio});
   });
   app.use('/api',async(req,res,next)=> {
     const current=await session(req.headers.cookie);
@@ -46,6 +47,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
     res.locals.session=current;next();
   });
   app.get('/api/auth/me',(_req,res)=>res.json(res.locals.session.user));
+  app.use('/api',createAccountRouter(io));
   app.post('/api/auth/logout',async(_req,res)=> {
     const current=res.locals.session;
     await db.session.deleteMany({where:{tokenHash:current.tokenHash}});

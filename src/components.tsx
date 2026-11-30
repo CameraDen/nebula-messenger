@@ -7,15 +7,15 @@ export function Dialog({title,onClose,children}:{title:string;onClose:()=>void;c
   useEffect(()=>{
     const previous=document.activeElement as HTMLElement|null;
     const node=element.current!;
-    const focusable=()=>Array.from(node.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, [tabindex="0"]'));
-    (node.querySelector<HTMLElement>('input')||focusable()[0]||node).focus();
+    const focusable=()=>Array.from(node.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]'));
+    (node.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')||focusable()[0]||node).focus();
     function trap(event:KeyboardEvent){if(event.key==='Tab'){const list=focusable(),first=list[0],last=list[list.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}}
     node.addEventListener('keydown',trap);return()=>{node.removeEventListener('keydown',trap);previous?.focus();};
   },[]);
   return <div className="modal-backdrop" onClick={onClose}><section ref={element} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="modal small" onClick={event=>event.stopPropagation()}><div className="modal-head"><h3>{title}</h3><button className="close-btn" aria-label="Закрыть" onClick={onClose}>✕</button></div>{children}</section></div>;
 }
 export function Avatar({user,online=false}:{user:User;online?:boolean}) {
-  return <div className="avatar round" aria-label={online?'В сети':'Не в сети'}>{user.displayName.split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()}{online&&<span className="status-dot status-online"/>}</div>;
+  return <div className="avatar round" aria-label={online?`${user.displayName}: в сети`:user.displayName}>{user.displayName.split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()}{online&&<span className="status-dot status-online"/>}</div>;
 }
 export function Auth({onLogin}:{onLogin:(user:User)=>void}) {
   const [register,setRegister]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
