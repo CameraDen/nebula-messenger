@@ -8,7 +8,7 @@ import type { Attachment, Message } from './types';
 import type { UserSettings } from '../shared/settings';
 import { gifCatalog } from '../shared/gifs';
 
-type Payload={conversationId:string;body:string;clientMessageId:string;attachmentId?:string};
+type Payload={conversationId:string;body:string;format:'markdown';clientMessageId:string;attachmentId?:string};
 const emojis=['😀','😂','❤️','👍','🎉','🔥','👋','🙏','😊','🤔','✅','🚀'];
 export const fileSize=(size:number)=>size>=1024*1024?`${(size/1024/1024).toFixed(1)} МБ`:`${Math.max(1,Math.ceil(size/1024))} КБ`;
 
@@ -54,7 +54,7 @@ export function ChatComposer({conversationId,socket,connected,settings,onSent,on
   }
   async function send(retry=false) {
     if(!connected||sending||uploading)return;
-    const payload=retry?failed:{conversationId,body:draft.trim(),clientMessageId:createMessageId(),...(attachment?{attachmentId:attachment.id}:{})};
+    const payload=retry?failed:{conversationId,body:draft.trim(),format:'markdown' as const,clientMessageId:createMessageId(),...(attachment?{attachmentId:attachment.id}:{})};
     if(!payload||(!payload.body&&!payload.attachmentId))return;
     setSending(true);setError('');pending.current.sending=true;
     try{
@@ -75,6 +75,13 @@ export function ChatComposer({conversationId,socket,connected,settings,onSent,on
     if(value.length>4000)return;
     change(value);setEmojiOpen(false);requestAnimationFrame(()=>{field?.focus();field?.setSelectionRange(start+emoji.length,start+emoji.length);});
   }
+  function format(marker:string){
+    const field=textarea.current,start=field?.selectionStart??draft.length,end=field?.selectionEnd??draft.length;
+    const selected=draft.slice(start,end)||'текст';
+    const value=draft.slice(0,start)+marker+selected+marker+draft.slice(end);
+    if(value.length>4000)return;
+    change(value);requestAnimationFrame(()=>{field?.focus();field?.setSelectionRange(start+marker.length,start+marker.length+selected.length);});
+  }
   return <form className="composer" onSubmit={event=>{event.preventDefault();void send();}}>
     {error&&<div className="notice error" role="alert">{error}</div>}
     {failed&&<div className="notice error">Сообщение не подтверждено. Повтор не создаст дубликат.<button type="button" className="ghost-btn" disabled={sending||!connected} onClick={()=>void send(true)}>Повторить отправку</button></div>}
@@ -89,6 +96,7 @@ export function ChatComposer({conversationId,socket,connected,settings,onSent,on
       <small className="muted">До 20 МБ</small>
     </div>
     {emojiOpen&&<div className="emoji-picker" aria-label="Эмодзи">{emojis.map(emoji=><button type="button" key={emoji} aria-label={`Вставить ${emoji}`} onClick={()=>insertEmoji(emoji)}>{emoji}</button>)}</div>}
+    <div className="format-tools" role="group" aria-label="Форматирование сообщения">{[['**','Жирный','B'],['*','Курсив','I'],['__','Подчёркнутый','U'],['~~','Зачёркнутый','S'],['`','Код','</>']].map(([marker,label,caption])=><button type="button" className="ghost-btn" key={label} aria-label={label} title={label} disabled={busy} onMouseDown={e=>e.preventDefault()} onClick={()=>format(marker)}>{caption}</button>)}<small className="muted">Выделите текст или введите разметку</small></div>
     <div className="composer-inner"><textarea ref={textarea} aria-label="Сообщение" maxLength={4000} value={draft} disabled={sending||!!failed} onChange={event=>change(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing&&(event.ctrlKey||event.metaKey||(settings.enterToSend&&!event.shiftKey))){event.preventDefault();void send();}}} placeholder={attachment?'Добавьте подпись…':'Напишите сообщение…'}/><button className="primary-btn send-btn" disabled={(!draft.trim()&&!attachment)||busy||!connected}>{sending?'Отправка…':'Отправить'}</button></div>
     <div className="sub">{settings.enterToSend?'Enter — отправить · Shift + Enter — новая строка':'Enter — новая строка · Ctrl + Enter — отправить'}</div>
     {gifOpen&&<Dialog title="Выбрать GIF" onClose={()=>setGifOpen(false)}><div className="settings-body"><p className="muted">Анимации Nebula доступны без внешних сервисов. Можно также загрузить свою GIF.</p><div className="gif-grid">{gifCatalog.map(item=><button type="button" key={item.id} className="gif-choice" onClick={()=>void chooseGif(item)}><img src={item.url} alt=""/><span>{item.title}</span></button>)}</div><button type="button" className="primary-btn" onClick={()=>{setGifOpen(false);gifInput.current?.click();}}>Загрузить свою GIF</button></div></Dialog>}

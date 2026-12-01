@@ -13,7 +13,7 @@ async function login(page:Page,origin:string,email:string,value=password){
   await page.getByRole('button',{name:'Войти',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Диалоги',exact:true})).toBeVisible();
 }
-test('both real versions preserve messaging, while 1.3 adds session and password controls',async({browser})=>{
+test('both real versions preserve messaging, while current adds session and password controls',async({browser})=>{
   const errors:string[]=[];const tag=Date.now();
   for(const [label,origin] of [['previous',oldOrigin],['current',newOrigin]]){
     const ca=await browser.newContext({viewport:{width:1366,height:900}}),cb=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -69,7 +69,8 @@ test('both real versions preserve messaging, while 1.3 adds session and password
   expect(errors).toEqual([]);
   const previous=JSON.parse(await readFile('artifacts/demo-data/previous/demo-manifest.json','utf8'));
   const current=JSON.parse(await readFile('artifacts/demo-data/current/demo-manifest.json','utf8'));
-  expect(previous.version).toBe('1.2.0');expect(current.version).toBe('1.3.0');
+  const currentPackage=JSON.parse(await readFile('package.json','utf8'));
+  expect(previous.version).toBe('1.2.0');expect(current.version).toBe(currentPackage.version);
   await mkdir('artifacts/compare',{recursive:true});
   await writeFile('artifacts/compare/proof.json',JSON.stringify({checkedAt:new Date().toISOString(),previous,current,passed:true,checks:['registration','two-user messaging','file sharing','persistent history','new security tab','revoke other sessions','password change','old password rejected','new password accepted','320px layout']},null,2));
 });

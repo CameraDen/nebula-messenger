@@ -39,6 +39,7 @@ model Session {
 model Conversation {
   id String @id @default(cuid())
   type String @default("direct")
+  title String?
   directKey String @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now())
@@ -61,6 +62,7 @@ model Message {
   conversationId String
   senderId String
   body String
+  format String @default("plain")
   createdAt DateTime @default(now())
   clientMessageId String
   editedAt DateTime?

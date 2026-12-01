@@ -24,6 +24,44 @@ async function upload(path:string,bytes:Buffer,name:string,cookie?:string,source
 beforeAll(async()=>{await new Promise<void>(resolve=>app.http.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${(app.http.address() as {port:number}).port}`;});
 afterAll(async()=>{for(const s of sockets)s.disconnect();await new Promise<void>(resolve=>app.io.close(()=>resolve()));await db.conversation.deleteMany({where:{members:{some:{userId:{in:ids}}}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();});
 describe('real multi-user messenger',()=>{
+  it('creates a group, delivers formatted messages and files to all members and denies outsiders',async()=>{
+    const fixtures=[];
+    const passwordHash=await bcrypt.hash('group-password-123',12);
+    for(let i=0;i<4;i++){
+      const user=await db.user.create({data:{email:`${randomUUID()}@example.com`,displayName:`Group ${i}`,passwordHash}});
+      ids.push(user.id);fixtures.push({user,cookie:(await newSession(user.id,passwordHash)).split(';')[0]});
+    }
+    const [a,b,c,outsider]=fixtures,body={title:'Команда',memberIds:[b.user.id,c.user.id]};
+    expect((await request('/conversations/group',body)).status).toBe(401);
+    expect((await request('/conversations/group',body,a.cookie,'https://evil.example')).status).toBe(403);
+    for(const bad of [{...body,title:' '},{...body,memberIds:[b.user.id,b.user.id]},{...body,memberIds:[a.user.id,b.user.id]},{...body,memberIds:[b.user.id,'missing']}])expect((await request('/conversations/group',bad,a.cookie)).status).toBeGreaterThanOrEqual(400);
+    const sa=await socket(a.cookie),sb=await socket(b.cookie),sc=await socket(c.cookie),so=await socket(outsider.cookie);
+    const updates=[once(sa,'conversation:update'),once(sb,'conversation:update'),once(sc,'conversation:update')];
+    const group=await request('/conversations/group',body,a.cookie);expect(group.status).toBe(201);await Promise.all(updates);
+    const id=group.data.id;expect(group.data.type).toBe('group');expect(group.data.members).toHaveLength(3);
+    expect((await request('/conversations',undefined,c.cookie)).data.some((x:any)=>x.id===id)).toBe(true);
+    expect((await request('/conversations',undefined,outsider.cookie)).data).toEqual([]);
+    expect((await request(`/conversations/${id}/messages`,undefined,outsider.cookie)).status).toBe(403);
+    expect((await ack(so,'conversation:join',{conversationId:id})).ok).toBe(false);
+    expect((await ack(so,'typing:start',{conversationId:id})).ok).toBe(false);
+    const payload={conversationId:id,body:'**Важно** *курсив* <script>x</script>',format:'markdown',clientMessageId:randomUUID()};
+    expect((await ack(so,'message:send',payload)).ok).toBe(false);
+    const deliveries=[once(sa,'message:new'),once(sb,'message:new'),once(sc,'message:new')];
+    const sent=await ack(sa,'message:send',payload);expect(sent.ok).toBe(true);
+    for(const delivered of await Promise.all(deliveries))expect(delivered).toMatchObject({body:payload.body,format:'markdown',senderId:a.user.id});
+    expect((await ack(sa,'message:send',payload)).data.id).toBe(sent.data.id);
+    expect((await ack(sa,'message:send',{...payload,format:'plain'})).ok).toBe(false);
+    expect((await ack(sa,'message:send',{...payload,format:'html',clientMessageId:randomUUID()})).ok).toBe(false);
+    expect((await request(`/messages/${sent.data.id}/edit`,{body:'**Обновлено**'},b.cookie)).status).toBe(403);
+    expect((await request(`/messages/${sent.data.id}/edit`,{body:'**Обновлено**'},a.cookie)).data.format).toBe('markdown');
+    const file=await upload(`/conversations/${id}/attachments`,Buffer.from('group file'),'group.txt',b.cookie);
+    expect(file.status).toBe(201);
+    const attached=await ack(sb,'message:send',{conversationId:id,body:'',clientMessageId:randomUUID(),attachmentId:file.data.id});expect(attached.ok).toBe(true);
+    expect((await fetch(base+`/api/attachments/${file.data.id}`,{headers:{Cookie:c.cookie}})).status).toBe(200);
+    expect((await fetch(base+`/api/attachments/${file.data.id}`,{headers:{Cookie:outsider.cookie}})).status).toBe(403);
+    const history=await request(`/conversations/${id}/messages`,undefined,c.cookie);expect(history.data.messages).toHaveLength(2);expect(history.data.messages[0].format).toBe('markdown');expect(history.data.messages[1].format).toBe('plain');
+    const d1=await request('/conversations',{userId:b.user.id},a.cookie),d2=await request('/conversations',{userId:a.user.id},b.cookie);expect(d1.data.id).toBe(d2.data.id);expect(d1.data.type).toBe('direct');
+  });
   it('revokes other logins without exposing tokens or ending the current session',async()=>{
     const a=await register('Sessions A'),b=await register('Sessions B');
     const other=await request('/auth/login',{email:a.data.email,password:'safe-password-123'});

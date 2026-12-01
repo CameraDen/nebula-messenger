@@ -3,7 +3,7 @@ import { db } from './db';
 import { messageInclude, serializeMessage } from './message-data';
 export class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
 export const idSchema = z.string().min(1).max(100);
-export const messageSchema = z.object({conversationId:idSchema,body:z.string().trim().max(4000),clientMessageId:z.string().uuid(),attachmentId:idSchema.optional()}).strict().refine(data=>!!data.body||!!data.attachmentId);
+export const messageSchema = z.object({conversationId:idSchema,body:z.string().trim().max(4000),format:z.enum(['plain','markdown']).default('plain'),clientMessageId:z.string().uuid(),attachmentId:idSchema.optional()}).strict().refine(data=>!!data.body||!!data.attachmentId);
 export async function membership(userId:string,conversationId:string) {
   const member = await db.conversationMember.findUnique({where:{conversationId_userId:{conversationId,userId}}});
   if(!member) throw new HttpError(403,'Нет доступа к диалогу');
@@ -16,7 +16,7 @@ export async function saveMessage(userId:string,input:unknown) {
     if(existing) {
       if(existing.conversationId!==data.conversationId) throw new HttpError(409,'Идентификатор уже использован');
       if(existing.deletedAt)return serializeMessage(existing);
-      if(existing.body!==data.body||existing.attachmentId!==(data.attachmentId||null))throw new HttpError(409,'Идентификатор уже использован');
+      if(existing.body!==data.body||existing.format!==data.format||existing.attachmentId!==(data.attachmentId||null))throw new HttpError(409,'Идентификатор уже использован');
       return serializeMessage(existing);
     }
     if(data.attachmentId){

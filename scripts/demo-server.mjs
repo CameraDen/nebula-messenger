@@ -12,6 +12,12 @@ const env={...process.env,DATABASE_URL:`file:${resolve(data,'demo.db').replaceAl
 const version=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version;
 function run(args,build=false){const result=spawnSync(process.execPath,args,{cwd:root,env:build?{...env,NODE_ENV:'production'}:env,stdio:'inherit'});if(result.status!==0)process.exit(result.status??1);}
 run(['scripts/migrate.mjs']);
+// Both versions share the generated Prisma Client. Additive current columns keep
+// its queries compatible with the isolated old database; old app code is unchanged.
+if(previous){
+  const compatibility=spawnSync(process.execPath,['scripts/migrate.mjs'],{cwd:process.cwd(),env,stdio:'inherit'});
+  if(compatibility.status!==0)process.exit(compatibility.status??1);
+}
 run(['node_modules/typescript/bin/tsc','--noEmit']);
 run(['node_modules/vite/bin/vite.js','build'],true);
 writeFileSync(resolve(data,'demo-manifest.json'),JSON.stringify({version,kind,origin:env.APP_ORIGIN,baseline:previous?baseline:null,isolatedDatabase:true},null,2));
