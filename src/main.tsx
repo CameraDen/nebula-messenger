@@ -12,7 +12,7 @@ import type { User, Conversation, Message, Page } from './types';
 import './prototype.css';
 import './styles.css';
 function App() {
-    const [user, setUser] = useState<User | null>(null), [checking, setChecking] = useState(true), [startupError, setStartupError] = useState('');
+    const [user, setUser] = useState<User | null>(null), [checking, setChecking] = useState(true), [startupError, setStartupError] = useState(''), [authNotice,setAuthNotice]=useState('');
     async function check() { setChecking(true); setStartupError(''); try {
         setUser(await api<User>('/auth/me'));
     }
@@ -28,11 +28,11 @@ function App() {
         return <div className="empty">Подключаем Nebula…</div>;
     if (startupError)
         return <div className="empty" role="alert">{startupError}<button className="primary-btn" onClick={() => void check()}>Повторить</button></div>;
-    return user ? <Messenger user={user} onUserUpdated={setUser} onLogout={() => setUser(null)}/> : <Auth onLogin={setUser}/>;
+    return user ? <Messenger user={user} onUserUpdated={setUser} onLogout={(notice='')=>{setUser(null);setAuthNotice(previous=>notice||previous);}}/> : <Auth notice={authNotice} onLogin={user=>{setUser(user);setAuthNotice('');}}/>;
 }
 function Messenger({ user, onLogout, onUserUpdated }: {
     user: User;
-    onLogout: () => void;
+    onLogout: (notice?:string) => void;
     onUserUpdated: (user: User) => void;
 }) {
     const [preferences, setPreferences] = useState<UserSettings | null>(null), [settingsError, setSettingsError] = useState('');
@@ -116,7 +116,7 @@ function Messenger({ user, onLogout, onUserUpdated }: {
     useEffect(() => {
         const updateProfile = (updated: User) => { if (updated.id === user.id)
             onUserUpdated(updated); setChats(old => old.map(c => ({ ...c, members: c.members.map(m => m.user.id === updated.id ? { ...m, user: updated } : m) }))); setResults(old => old.map(p => p.id === updated.id ? updated : p)); };
-        socket.on('settings:update', setPreferences).on('profile:update', updateProfile).on('message:update', updateMessage);
+        socket.on('auth:revoked',({reason}:{reason:string})=>onLogout(reason==='password-changed'?'Пароль изменён. Войдите с новым паролем.':'Этот сеанс завершён из другого браузера. Войдите снова.')).on('settings:update', setPreferences).on('profile:update', updateProfile).on('message:update', updateMessage);
         const incoming = (message: Message) => {
             void refreshChats();
             if (message.conversationId !== current.current)
@@ -264,7 +264,7 @@ function Messenger({ user, onLogout, onUserUpdated }: {
         viewport.current.scrollTop = viewport.current.scrollHeight; setNewMessages(false); }}>Новые сообщения ↓</button>}<div className="typing" role="status">{typing ? `${peer.displayName} печатает…` : ''}</div><ChatComposer key={selected!} conversationId={selected!} socket={socket} connected={connected} settings={settings} onSent={sent} onError={fail}/></> : <div className="empty"><div className="empty-symbol">✦</div><h2>Место для ваших разговоров</h2><p>Выберите диалог или найдите человека,<br />чтобы начать общение.</p><button className="primary-btn" onClick={() => setPeople(true)}>＋ Новый диалог</button></div>}</main>
     <aside className="rightbar"><div className="sidebar-head"><h2>Профиль</h2><div className="sub">{peer ? 'Собеседник' : 'Ваш аккаунт'}</div></div><div className="right-content"><div className="profile-card"><div className="profile-large"><Avatar user={peer || user} online={peer ? settings.showPresence && online.includes(peer.id) : connected}/><div><h3>{(peer || user).displayName}</h3><p>{(peer || user).email}</p>{(peer || user).bio && <p className="profile-bio">{(peer || user).bio}</p>}</div></div></div><div className="profile-card about"><h3>Ближе, даже на расстоянии</h3><p>Личная переписка, которая остаётся с вами. История сохраняется на сервере.</p><span className="muted">✦ Nebula Messenger</span></div></div></aside></div>
     {people && <Dialog title="Люди и контакты" onClose={() => setPeople(false)}><div className="settings-body"><div className="field"><label htmlFor="people-search">Поиск по имени или email</label><input id="people-search" autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder="Введите имя или email"/></div><p className="muted">{searching ? 'Ищем…' : !search.trim() ? 'Введите имя зарегистрированного пользователя.' : results.length ? 'Выберите человека для личного диалога.' : 'Никого не найдено.'}</p>{results.map(p => <button className="person-card" key={p.id} onClick={() => void start(p)}><Avatar user={p}/><div><h4>{p.displayName}</h4><small>{p.email}</small></div></button>)}</div></Dialog>}
-    {profile && <SettingsDialog user={user} settings={preferences} settingsError={settingsError} onReload={() => void loadSettings()} onClose={() => setProfile(false)} onSettingsSaved={setPreferences} onProfileSaved={onUserUpdated} onLogout={() => void logout()}/>}
+    {profile && <SettingsDialog user={user} settings={preferences} settingsError={settingsError} onReload={() => void loadSettings()} onClose={() => setProfile(false)} onSettingsSaved={setPreferences} onProfileSaved={onUserUpdated} onPasswordChanged={()=>onLogout('Пароль изменён. Войдите с новым паролем.')} onLogout={() => void logout()}/>}
   </div>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

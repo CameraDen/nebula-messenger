@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from './api';
 import { Avatar, Dialog } from './components';
 import { AvatarSettings } from './AvatarSettings';
+import { SecuritySettings } from './SecuritySettings';
 import { defaultSettings, type UserSettings } from '../shared/settings';
 import type { User } from './types';
 
@@ -14,21 +15,24 @@ interface SettingsDialogProps {
   onSettingsSaved: (settings: UserSettings) => void;
   onProfileSaved: (user: User) => void;
   onLogout: () => void;
+  onPasswordChanged: () => void;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
-  const [tab, setTab] = useState<'appearance' | 'profile'>('appearance');
+  const [tab, setTab] = useState<'appearance' | 'profile' | 'security'>('appearance');
   return (
     <Dialog title="Настройки" onClose={props.onClose}>
       <div className="settings-tabs" role="tablist" aria-label="Разделы настроек" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
-        const next = event.key === 'Home' ? 'appearance' : event.key === 'End' ? 'profile' : tab === 'appearance' ? 'profile' : 'appearance';
+        const order=['appearance','profile','security'] as const;
+        const next=event.key==='Home'?order[0]:event.key==='End'?order[2]:order[(order.indexOf(tab)+(event.key==='ArrowRight'?1:2))%3];
         setTab(next);
         document.getElementById(`${next}-tab`)?.focus();
       }}>
         <button id="appearance-tab" role="tab" tabIndex={tab === 'appearance' ? 0 : -1} aria-selected={tab === 'appearance'} aria-controls="appearance-panel" onClick={() => setTab('appearance')}>Оформление и чат</button>
         <button id="profile-tab" role="tab" tabIndex={tab === 'profile' ? 0 : -1} aria-selected={tab === 'profile'} aria-controls="profile-panel" onClick={() => setTab('profile')}>Мой профиль</button>
+        <button id="security-tab" role="tab" tabIndex={tab === 'security' ? 0 : -1} aria-selected={tab === 'security'} aria-controls="security-panel" onClick={() => setTab('security')}>Безопасность</button>
       </div>
       {tab === 'appearance' ? (
         <section id="appearance-panel" role="tabpanel" aria-labelledby="appearance-tab" className="settings-body">
@@ -39,12 +43,12 @@ export function SettingsDialog(props: SettingsDialogProps) {
             </div>
           )}
         </section>
-      ) : (
+      ) : tab==='profile' ? (
         <section id="profile-panel" role="tabpanel" aria-labelledby="profile-tab" className="settings-body">
           <ProfileForm user={props.user} onSaved={props.onProfileSaved} />
           <button className="danger-btn" onClick={props.onLogout}>Выйти из аккаунта</button>
         </section>
-      )}
+      ) : <section id="security-panel" role="tabpanel" aria-labelledby="security-tab" className="settings-body"><SecuritySettings onPasswordChanged={props.onPasswordChanged}/></section>}
     </Dialog>
   );
 }

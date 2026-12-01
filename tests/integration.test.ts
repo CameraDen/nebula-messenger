@@ -4,6 +4,8 @@ import { createApp } from '../server/app';
 import { db } from '../server/db';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
+import bcrypt from 'bcryptjs';
+import { newSession } from '../server/auth';
 import { readFile } from 'node:fs/promises';
 const origin='http://127.0.0.1:5173';
 const app=createApp(origin);let base='';const sockets:Socket[]=[];const ids:string[]=[];
@@ -22,6 +24,53 @@ async function upload(path:string,bytes:Buffer,name:string,cookie?:string,source
 beforeAll(async()=>{await new Promise<void>(resolve=>app.http.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${(app.http.address() as {port:number}).port}`;});
 afterAll(async()=>{for(const s of sockets)s.disconnect();await new Promise<void>(resolve=>app.io.close(()=>resolve()));await db.conversation.deleteMany({where:{members:{some:{userId:{in:ids}}}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();});
 describe('real multi-user messenger',()=>{
+  it('revokes other logins without exposing tokens or ending the current session',async()=>{
+    const a=await register('Sessions A'),b=await register('Sessions B');
+    const other=await request('/auth/login',{email:a.data.email,password:'safe-password-123'});
+    const sa=await socket(a.cookie),sb=await socket(other.cookie);
+    const info=await request('/auth/sessions',undefined,a.cookie);
+    expect(info.data.count).toBe(2);expect(Object.keys(info.data).sort()).toEqual(['count','currentExpiresAt']);
+    expect((await request('/auth/sessions')).status).toBe(401);
+    expect((await request('/auth/sessions/revoke-others',{},a.cookie,'https://evil.example')).status).toBe(403);
+    const notice=once(sb,'auth:revoked'),disconnected=once(sb,'disconnect');
+    expect((await request('/auth/sessions/revoke-others',{},a.cookie)).data.revoked).toBe(1);
+    expect((await notice).reason).toBe('other-sessions-ended');await disconnected;
+    expect(sa.connected).toBe(true);
+    expect((await request('/auth/me',undefined,a.cookie)).status).toBe(200);
+    expect((await request('/auth/me',undefined,other.cookie)).status).toBe(401);
+    expect((await request('/auth/me',undefined,b.cookie)).status).toBe(200);
+    expect((await request('/auth/sessions',undefined,a.cookie)).data.count).toBe(1);
+  });
+  it('changes the password, hashes it and revokes every old HTTP and socket session',async()=>{
+    const a=await register('Password A');
+    const old=await db.user.findUniqueOrThrow({where:{id:a.data.id}});
+    const other=await request('/auth/login',{email:a.data.email,password:'safe-password-123'});
+    const sa=await socket(a.cookie),sb=await socket(other.cookie);
+    expect((await request('/auth/password',{currentPassword:'wrong-password',newPassword:'changed-password-456'},a.cookie)).status).toBe(400);
+    expect((await request('/auth/password',{currentPassword:'safe-password-123',newPassword:'я'.repeat(40)},a.cookie)).status).toBe(400);
+    expect((await request('/auth/password',{currentPassword:'я'.repeat(40),newPassword:'changed-password-456'},a.cookie)).status).toBe(400);
+    expect((await request('/auth/password',{currentPassword:'safe-password-123',newPassword:'safe-password-123'},a.cookie)).status).toBe(400);
+    expect((await request('/auth/password',{currentPassword:'safe-password-123',newPassword:'changed-password-456'},a.cookie,'https://evil.example')).status).toBe(403);
+    const da=once(sa,'disconnect'),dbSocket=once(sb,'disconnect'),notice=once(sb,'auth:revoked');
+    const result=await request('/auth/password',{currentPassword:'safe-password-123',newPassword:'changed-password-456'},a.cookie);
+    expect(result.status).toBe(200);expect(result.cookie).toBe('nebula_session=');
+    await da;await dbSocket;expect((await notice).reason).toBe('password-changed');
+    expect((await request('/auth/me',undefined,a.cookie)).status).toBe(401);
+    expect((await request('/auth/me',undefined,other.cookie)).status).toBe(401);
+    const updated=await db.user.findUniqueOrThrow({where:{id:a.data.id}});
+    expect(updated.passwordHash).not.toBe(old.passwordHash);expect(updated.passwordHash).not.toContain('changed-password');
+    expect(await bcrypt.compare('changed-password-456',updated.passwordHash)).toBe(true);
+    await expect(newSession(a.data.id,old.passwordHash)).rejects.toMatchObject({status:401});
+    expect(await db.session.count({where:{userId:a.data.id}})).toBe(0);
+    expect((await request('/auth/login',{email:a.data.email,password:'safe-password-123'})).status).toBe(401);
+    expect((await request('/auth/login',{email:a.data.email,password:'changed-password-456'})).status).toBe(200);
+  });
+  it('limits password guessing while retaining the authenticated session',async()=>{
+    const a=await register('Password limit');
+    for(let i=0;i<5;i++)expect((await request('/auth/password',{currentPassword:'wrong-password',newPassword:'changed-password-456'},a.cookie)).status).toBe(400);
+    expect((await request('/auth/password',{currentPassword:'wrong-password',newPassword:'changed-password-456'},a.cookie)).status).toBe(429);
+    expect((await request('/auth/me',undefined,a.cookie)).status).toBe(200);
+  });
   it('delivers private files and GIFs, rejects stolen attachments and persists metadata',async()=>{
     const a=await register('Files A'),b=await register('Files B'),c=await register('Files C');
     const chat=(await request('/conversations',{userId:b.data.id},a.cookie)).data;

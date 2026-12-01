@@ -1,6 +1,6 @@
 {
   "name": "nebula-messenger",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,10 @@
     "db:migrate": "node scripts/migrate.mjs",
     "db:generate": "prisma generate",
     "test": "node scripts/test.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "demo:previous": "node scripts/demo-server.mjs previous",
+    "demo:current": "node scripts/demo-server.mjs current",
+    "test:compare": "playwright test -c playwright.compare.config.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.0",

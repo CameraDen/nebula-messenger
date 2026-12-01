@@ -7,7 +7,8 @@ import { Server } from 'socket.io';
 import bcrypt from 'bcryptjs';
 import { z, ZodError } from 'zod';
 import { db, publicUser } from './db';
-import { session, newSession, cookieHeader } from './auth';
+import { session, newSession, cookieHeader, passwordSchema } from './auth';
+import { createSecurityRouter } from './security';
 import { HttpError, idSchema, membership, saveMessage } from './service';
 import { createAccountRouter } from './account';
 import { createMediaRouter } from './media';
@@ -29,7 +30,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
   });
   app.get('/api/health',(_req,res)=>res.json({ok:true}));
   const authLimiter=rateLimit({windowMs:60000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Слишком много запросов. Попробуйте через минуту.'}});
-  const credentials = z.object({email:z.string().trim().email().max(254).transform(s=>s.toLowerCase()),password:z.string().min(10).max(72).refine(value=>Buffer.byteLength(value,'utf8')<=72)});
+  const credentials = z.object({email:z.string().trim().email().max(254).transform(s=>s.toLowerCase()),password:passwordSchema});
   for(const kind of ['register','login'] as const) app.post(`/api/auth/${kind}`,authLimiter,async(req,res)=> {
     const data = credentials.parse(req.body);
     let user;
@@ -41,7 +42,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
       user=await db.user.findUnique({where:{email:data.email}});
       if(!user || !await bcrypt.compare(data.password,user.passwordHash)) throw new HttpError(401,'Неверный email или пароль');
     }
-    res.setHeader('Set-Cookie',await newSession(user.id));
+    res.setHeader('Set-Cookie',await newSession(user.id,user.passwordHash));
     res.status(kind==='register'?201:200).json({id:user.id,email:user.email,displayName:user.displayName,bio:user.bio,avatarUrl:user.avatarUrl});
   });
   app.use('/api',async(req,res,next)=> {
@@ -51,6 +52,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
   });
   app.get('/api/auth/me',(_req,res)=>res.json(res.locals.session.user));
   app.use('/api',createAccountRouter(io));
+  app.use('/api',createSecurityRouter(io));
   app.use('/api',createMediaRouter(io));
   app.use('/api',createMessageRouter(io));
   app.post('/api/auth/logout',async(_req,res)=> {

@@ -41,3 +41,6 @@ body[data-font-size="large"] .message-body{font-size:19px}
 body[data-theme="light"] .error{color:#b32741!important}
 body[data-theme="light"] .success{color:#08784e}
 @media(max-width:560px){.settings-fields{grid-template-columns:1fr}.modal-backdrop{padding:10px}.settings-tabs{padding:12px 12px 0}.settings-body{padding:14px}.settings-footer{flex-direction:column}.settings-footer>*{width:100%}.settings-form .profile-large{align-items:flex-start}.settings-form .profile-large p{overflow-wrap:anywhere}}
+
+.security-settings{display:grid;gap:18px}.security-settings .field{margin-top:12px}.security-settings p{font-size:13px;line-height:1.6}.security-buttons{display:flex;flex-wrap:wrap;gap:8px}.auth-card .auth-notice{background:var(--soft);border-radius:12px;padding:12px;color:var(--text);font-size:13px;line-height:1.6}.settings-tabs button{min-width:0}
+@media(max-width:560px){.settings-tabs{gap:4px;padding-left:12px;padding-right:12px}.settings-tabs button{font-size:12px;padding:9px 4px;line-height:1.35;overflow-wrap:anywhere}}
