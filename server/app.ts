@@ -10,6 +10,7 @@ import { db, publicUser } from './db';
 import { session, newSession, cookieHeader, passwordSchema } from './auth';
 import { createSecurityRouter } from './security';
 import { createGroupRouter } from './groups';
+import {createBookmarkRouter} from './bookmarks';
 import { HttpError, idSchema, membership, saveMessage } from './service';
 import { createAccountRouter } from './account';
 import { createMediaRouter } from './media';
@@ -55,6 +56,7 @@ export function createApp(origin=process.env.APP_ORIGIN || 'http://127.0.0.1:517
   app.use('/api',createAccountRouter(io));
   app.use('/api',createSecurityRouter(io));
   app.use('/api',createGroupRouter(io));
+  app.use('/api',createBookmarkRouter(io));
   app.use('/api',createMediaRouter(io));
   app.use('/api',createMessageRouter(io));
   app.post('/api/auth/logout',async(_req,res)=> {

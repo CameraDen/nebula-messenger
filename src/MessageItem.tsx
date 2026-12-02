@@ -10,7 +10,7 @@ export function messagePreview(message:Message|undefined) {
   if(message.deletedAt)return 'Сообщение удалено';
   return message.body|| (message.attachment?`${message.attachment.kind==='gif'?'GIF':'📎'} ${message.attachment.originalName}`:'Сообщение');
 }
-export function MessageItem({message,own,peer,showAuthor=false,onUpdated,onMediaLoaded}:{message:Message;own:boolean;peer:User;showAuthor?:boolean;onUpdated:(message:Message)=>void;onMediaLoaded:()=>void}) {
+export function MessageItem({message,own,peer,showAuthor=false,saved=false,onBookmark,onUpdated,onMediaLoaded}:{message:Message;own:boolean;peer:User;showAuthor?:boolean;saved?:boolean;onBookmark?:(id:number,saved:boolean)=>void;onUpdated:(message:Message)=>void;onMediaLoaded:()=>void}) {
   const [editing,setEditing]=useState(false),[value,setValue]=useState(message.body),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function save() {
     setBusy(true);setError('');
@@ -23,6 +23,11 @@ export function MessageItem({message,own,peer,showAuthor=false,onUpdated,onMedia
     try{onUpdated(await api<Message>(`/messages/${message.id}/delete`,{}));}
     catch(error){setError((error as Error).message);}finally{setBusy(false);}
   }
+  async function bookmark(){
+    setBusy(true);setError('');
+    try{await api(`/messages/${message.id}/bookmark`,{saved:!saved});onBookmark?.(message.id,!saved);}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
   return <div className={`message ${own?'sent':''}`}>
     {!own&&<Avatar user={peer}/>}
     <div className="bubble">
@@ -34,6 +39,7 @@ export function MessageItem({message,own,peer,showAuthor=false,onUpdated,onMedia
         </div>}
         {editing?<div className="message-edit"><textarea aria-label="Изменённое сообщение" maxLength={4000} value={value} disabled={busy} onChange={event=>setValue(event.target.value)}/>{message.format==='markdown'&&<small className="muted">**жирный** · *курсив* · __подчёркнутый__ · ~~зачёркнутый~~ · `код`</small>}<div><button type="button" className="ghost-btn" disabled={busy||(!value.trim()&&!message.attachment)} onClick={()=>void save()}>Сохранить</button><button type="button" className="ghost-btn" disabled={busy} onClick={()=>setEditing(false)}>Отмена</button></div></div>:message.body&&<div className="message-body"><FormattedText body={message.body} format={message.format}/></div>}
         {own&&!editing&&<div className="message-actions"><button type="button" disabled={busy} onClick={()=>{setValue(message.body);setEditing(true);}}>Изменить</button><button type="button" disabled={busy} onClick={()=>void remove()}>Удалить</button></div>}
+        {!editing&&<div className="message-actions"><button type="button" disabled={busy} aria-pressed={saved} onClick={()=>void bookmark()}>{saved?'★ В избранном':'☆ В избранное'}</button></div>}
       </>}
       {error&&<div className="error" role="alert">{error}</div>}
       <div className="time" title="Сохранено на сервере">{message.editedAt&&!message.deletedAt?'изменено · ':''}{time(message.createdAt)}</div>

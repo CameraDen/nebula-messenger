@@ -8,8 +8,9 @@ if(!['previous','current'].includes(kind))throw new Error('Use previous or curre
 const previous=kind==='previous',root=previous?preparePrevious():process.cwd();
 const port=process.env.DEMO_PORT||(previous?'4175':'4176');
 const data=resolve('artifacts','demo-data',kind);mkdirSync(data,{recursive:true});
-const env={...process.env,DATABASE_URL:`file:${resolve(data,'demo.db').replaceAll('\\','/')}`,UPLOAD_DIR:resolve(data,'uploads'),HOST:'127.0.0.1',PORT:port,APP_ORIGIN:`http://127.0.0.1:${port}`,NODE_ENV:'development'};
+const env={...process.env,DATABASE_URL:`file:${resolve(data,'demo.db').replaceAll('\\','/')}`,MESSAGE_KEY_FILE:resolve(data,'message-key.json'),UPLOAD_DIR:resolve(data,'uploads'),HOST:'127.0.0.1',PORT:port,APP_ORIGIN:`http://127.0.0.1:${port}`,NODE_ENV:'development'};
 const version=JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version;
+env.MESSAGE_BACKUP_DIR=resolve(data,'backups');
 function run(args,build=false){const result=spawnSync(process.execPath,args,{cwd:root,env:build?{...env,NODE_ENV:'production'}:env,stdio:'inherit'});if(result.status!==0)process.exit(result.status??1);}
 run(['scripts/migrate.mjs']);
 // Both versions share the generated Prisma Client. Additive current columns keep

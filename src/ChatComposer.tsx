@@ -9,7 +9,7 @@ import type { UserSettings } from '../shared/settings';
 import { gifCatalog } from '../shared/gifs';
 
 type Payload={conversationId:string;body:string;format:'markdown';clientMessageId:string;attachmentId?:string};
-const emojis=['😀','😂','❤️','👍','🎉','🔥','👋','🙏','😊','🤔','✅','🚀'];
+const emojis=['😀','😂','❤️','👍','🎉','🔥','👋','🙏','😊','🤔','✅','🚀','🍌'];
 export const fileSize=(size:number)=>size>=1024*1024?`${(size/1024/1024).toFixed(1)} МБ`:`${Math.max(1,Math.ceil(size/1024))} КБ`;
 
 export function ChatComposer({conversationId,socket,connected,settings,onSent,onError}:{conversationId:string;socket:Socket;connected:boolean;settings:UserSettings;onSent:(message:Message)=>void;onError:(error:unknown)=>void}) {

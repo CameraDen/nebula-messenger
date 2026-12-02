@@ -1,0 +1,12 @@
+import 'dotenv/config';
+import {readFile,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {decryptBody} from '../server/message-crypto';
+const [input,output]=process.argv.slice(2);
+if(!input||!output)throw new Error('Usage: npm run db:restore -- backup.db.enc.json NEW-RESTORE-PATH.db');
+const record=JSON.parse(await readFile(resolve(input),'utf8'));
+if(record.conversationId!=='database-backup'||record.format!=='base64-sqlite')throw new Error('Not a database backup');
+const bytes=Buffer.from(decryptBody(record),'base64');
+if(bytes.length!==record.size||bytes.subarray(0,16).toString()!=='SQLite format 3\0')throw new Error('Invalid SQLite backup');
+await writeFile(resolve(output),bytes,{flag:'wx',mode:0o600});
+console.log('Backup restored to a new file. Existing databases were not overwritten.');

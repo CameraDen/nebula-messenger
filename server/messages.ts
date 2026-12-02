@@ -5,6 +5,7 @@ import { db } from './db';
 import { HttpError, membership } from './service';
 import { messageInclude, serializeMessage } from './message-data';
 import { removeStoredFile } from './storage';
+import {encryptBody,encryptedEncoding} from './message-crypto';
 
 export function createMessageRouter(io:Server) {
   const router=Router();
@@ -18,7 +19,7 @@ export function createMessageRouter(io:Server) {
       await membership(userId,old.conversationId);
       if(old.deletedAt&&action==='edit')throw new HttpError(409,'Сообщение уже удалено');
       if(action==='edit'&&!body&&!old.attachmentId)throw new HttpError(400,'Сообщение не может быть пустым');
-      const message=await tx.message.update({where:{id},data:action==='edit'?{body,editedAt:new Date()}:{body:'',deletedAt:old.deletedAt||new Date()},include:messageInclude});
+      const message=await tx.message.update({where:{id},data:action==='edit'?{body:encryptBody(body,old),bodyEncoding:encryptedEncoding,editedAt:new Date()}:{body:encryptBody('',old),bodyEncoding:encryptedEncoding,deletedAt:old.deletedAt||new Date()},include:messageInclude});
       if(action==='delete'&&old.attachmentId)await tx.attachment.delete({where:{id:old.attachmentId}});
       return {message:serializeMessage(message),storageKey:action==='delete'?old.attachment?.storageKey:null};
     });

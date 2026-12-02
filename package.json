@@ -1,6 +1,6 @@
 {
   "name": "nebula-messenger",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,8 @@
     "lan": "npm run build && node scripts/lan.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:generate": "prisma generate",
+    "db:encrypt": "tsx scripts/encrypt-messages.ts",
+    "db:restore": "tsx scripts/restore-encrypted-backup.ts",
     "test": "node scripts/test.mjs",
     "test:e2e": "playwright test",
     "demo:previous": "node scripts/demo-server.mjs previous",

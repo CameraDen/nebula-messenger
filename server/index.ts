@@ -1,6 +1,14 @@
 import 'dotenv/config';
 import { createApp } from './app';
 import { db } from './db';
+import {encryptExistingMessages} from './encryption-maintenance';
+try{
+  const converted=await encryptExistingMessages();
+  if(converted)console.log(`Текст прежних сообщений зашифрован: ${converted}`);
+}catch(error){
+  console.error(`Не удалось подготовить шифрование сообщений: ${(error as Error).message}`);
+  await db.$disconnect();process.exit(1);
+}
 const {http,io}=createApp();
 const port=Number(process.env.PORT||3001);
 const host=process.env.HOST||'0.0.0.0';

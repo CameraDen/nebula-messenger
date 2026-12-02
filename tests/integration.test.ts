@@ -6,7 +6,11 @@ import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import bcrypt from 'bcryptjs';
 import { newSession } from '../server/auth';
-import { readFile } from 'node:fs/promises';
+import {encryptExistingMessages} from '../server/encryption-maintenance';
+import {decryptBody,encryptedEncoding} from '../server/message-crypto';
+import { readFile,readdir,writeFile } from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
 const origin='http://127.0.0.1:5173';
 const app=createApp(origin);let base='';const sockets:Socket[]=[];const ids:string[]=[];
 async function request(path:string,body?:unknown,cookie?:string,source=origin){
@@ -24,6 +28,47 @@ async function upload(path:string,bytes:Buffer,name:string,cookie?:string,source
 beforeAll(async()=>{await new Promise<void>(resolve=>app.http.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${(app.http.address() as {port:number}).port}`;});
 afterAll(async()=>{for(const s of sockets)s.disconnect();await new Promise<void>(resolve=>app.io.close(()=>resolve()));await db.conversation.deleteMany({where:{members:{some:{userId:{in:ids}}}}});await db.user.deleteMany({where:{id:{in:ids}}});await db.$disconnect();});
 describe('real multi-user messenger',()=>{
+  it('encrypts old and new SQL rows while keeping private bookmarks isolated and readable',async()=>{
+    const fixtures=[];
+    const passwordHash=await bcrypt.hash('encryption-password-123',12);
+    for(let i=0;i<3;i++){
+      const user=await db.user.create({data:{email:`${randomUUID()}@example.com`,displayName:`Encryption ${i}`,passwordHash}});
+      ids.push(user.id);fixtures.push({user,cookie:(await newSession(user.id,passwordHash)).split(';')[0]});
+    }
+    const [a,b,c]=fixtures;
+    const chat=(await request('/conversations',{userId:b.user.id},a.cookie)).data;
+    const legacy=await db.message.create({data:{conversationId:chat.id,senderId:a.user.id,body:'Старая история 🍌',clientMessageId:randomUUID()}});
+    expect(await encryptExistingMessages()).toBeGreaterThanOrEqual(1);
+    const backupRoot=process.env.MESSAGE_BACKUP_DIR!;
+    const backupName=(await readdir(backupRoot)).find(name=>name.endsWith('.db.enc.json'))!;
+    const backup=JSON.parse(await readFile(resolve(backupRoot,backupName),'utf8'));
+    const restored=resolve(backupRoot,'restored-test.db');
+    execFileSync(process.execPath,['--import','tsx','scripts/restore-encrypted-backup.ts',resolve(backupRoot,backupName),restored]);
+    expect(await readFile(restored)).toEqual(Buffer.from(decryptBody(backup),'base64'));
+    const converted=await db.message.findUniqueOrThrow({where:{id:legacy.id}});
+    expect(converted.bodyEncoding).toBe(encryptedEncoding);expect(converted.body).not.toContain('Старая');expect(decryptBody(converted)).toBe(legacy.body);
+    expect(await encryptExistingMessages()).toBe(0);
+    const sa=await socket(a.cookie),sb=await socket(b.cookie),delivered=once(sb,'message:new');
+    const payload={conversationId:chat.id,senderId:a.user.id,body:'Секрет 🍌',clientMessageId:randomUUID()};
+    const {senderId:ignored,...input}=payload;
+    const sent=await ack(sa,'message:send',input);expect(sent.ok).toBe(true);expect((await delivered).body).toBe(payload.body);
+    const rows=await db.$queryRaw<{body:string;bodyEncoding:string}[]>`SELECT body, bodyEncoding FROM Message WHERE id = ${sent.data.id}`;
+    expect(rows[0].body).toMatch(/^enc:v1:/);expect(rows[0].body).not.toContain('Секрет');expect(sent.data.bodyEncoding).toBeUndefined();
+    await writeFile('artifacts/encryption-proof.json',JSON.stringify({checkedAt:new Date().toISOString(),sql:'SELECT body, bodyEncoding FROM Message WHERE id = ?',stored:rows[0],authorizedResponse:sent.data.body,keyPublished:false,legacyRoundTrip:true,backupRestore:true},null,2));
+    const id=sent.data.id;
+    expect((await request(`/messages/${id}/bookmark`,{saved:true},c.cookie)).status).toBe(403);
+    expect((await request(`/messages/${id}/bookmark`,{saved:true},a.cookie)).status).toBe(200);
+    expect((await request(`/messages/${id}/bookmark`,{saved:true},a.cookie)).status).toBe(200);
+    expect((await request('/bookmarks',undefined,b.cookie)).data.items).toHaveLength(0);
+    expect((await request(`/bookmarks/ids?conversationId=${chat.id}`,undefined,a.cookie)).data).toEqual([id]);
+    expect((await request('/bookmarks',undefined,a.cookie)).data.items[0].body).toBe(payload.body);
+    await request(`/messages/${id}/edit`,{body:'Новый секрет'},a.cookie);
+    const edited=await db.message.findUniqueOrThrow({where:{id}});expect(decryptBody(edited)).toBe('Новый секрет');expect(edited.body).not.toContain('Новый');
+    expect((await request('/bookmarks',undefined,a.cookie)).data.items[0].body).toBe('Новый секрет');
+    await request(`/messages/${id}/delete`,{},a.cookie);expect((await request('/bookmarks',undefined,a.cookie)).data.items).toHaveLength(0);
+    expect((await request(`/messages/${id}/bookmark`,{saved:true},a.cookie)).status).toBe(409);
+    const deleted=await db.message.findUniqueOrThrow({where:{id}});expect(decryptBody(deleted)).toBe('');expect(deleted.bodyEncoding).toBe(encryptedEncoding);
+  });
   it('creates a group, delivers formatted messages and files to all members and denies outsiders',async()=>{
     const fixtures=[];
     const passwordHash=await bcrypt.hash('group-password-123',12);

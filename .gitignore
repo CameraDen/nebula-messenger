@@ -21,4 +21,5 @@ test-results/
 playwright-report/
 artifacts/
 uploads/
+private/
 ~$*.docx

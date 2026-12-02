@@ -19,6 +19,7 @@ model User {
   sessions Session[]
   settings UserSettings?
   attachments Attachment[]
+  bookmarks MessageBookmark[]
 }
 model UserSettings {
   userId String @id
@@ -62,6 +63,7 @@ model Message {
   conversationId String
   senderId String
   body String
+  bodyEncoding String @default("plain")
   format String @default("plain")
   createdAt DateTime @default(now())
   clientMessageId String
@@ -71,8 +73,17 @@ model Message {
   attachment Attachment? @relation(fields: [attachmentId], references: [id], onDelete: SetNull)
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender User @relation(fields: [senderId], references: [id])
+  bookmarks MessageBookmark[]
   @@unique([senderId, clientMessageId])
   @@index([conversationId, id])
+}
+model MessageBookmark {
+  userId String
+  messageId Int
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  @@id([userId, messageId])
 }
 model Attachment {
   id String @id @default(cuid())
